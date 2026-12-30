@@ -8,4 +8,22 @@
     <string name="button_grant_permissions">Grant permissions</string>
     <string name="permissions_granted">Thank you for having granted all necessary permissions.</string>
     <string name="subject_missed_call">Missed call from %1$s</string>
+    <string name="settings_title">Mail server</string>
+    <string name="settings_explanation">SMS Relay forwards messages and missed calls to this address.</string>
+    <string name="label_host">Server</string>
+    <string name="label_port">Port</string>
+    <string name="label_username">User name</string>
+    <string name="label_password">Password</string>
+    <string name="label_from">From</string>
+    <string name="label_to">To</string>
+    <string name="error_port">Enter a port between 1 and 65535</string>
+    <string name="error_address">Enter a complete mail address</string>
+    <string name="button_test_mail">Send test mail</string>
+    <string name="test_mail_subject">Test mail from %1$s</string>
+    <string name="test_mail_text">If you can read this, SMS Relay can reach your mail server.</string>
+    <string name="test_mail_sending">Sending…</string>
+    <string name="test_mail_sent">Test mail sent.</string>
+    <string name="button_continue">Continue</string>
+    <string name="button_settings">Mail server settings</string>
+    <string name="test_mail_failed">The test mail could not be sent. Please check the settings.</string>
 </resources>

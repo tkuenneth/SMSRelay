@@ -3,18 +3,21 @@ package de.thomaskuenneth.smsrelay
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+private const val NUMBER_WITH_BLANKS = "+49 170 1234567"
+private val NUMBER_WITHOUT_BLANKS = NUMBER_WITH_BLANKS.filterNot(Char::isWhitespace)
+
 class SmsRelayUnitTest {
 
     @Test
     fun `verify that removeBlanks removes blanks`() {
         assertEquals(
-            BuildConfig.TEST_PHONE_01.contains(" "), true
+            NUMBER_WITH_BLANKS.contains(" "), true
         )
         assertEquals(
-            BuildConfig.TEST_PHONE_02.contains(" "), false
+            NUMBER_WITHOUT_BLANKS.contains(" "), false
         )
         assertEquals(
-            BuildConfig.TEST_PHONE_01.removeBlanks(), BuildConfig.TEST_PHONE_02
+            NUMBER_WITH_BLANKS.removeBlanks(), NUMBER_WITHOUT_BLANKS
         )
     }
 }

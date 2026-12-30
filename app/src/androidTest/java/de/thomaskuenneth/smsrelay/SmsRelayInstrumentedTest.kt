@@ -1,11 +1,14 @@
 package de.thomaskuenneth.smsrelay
 
 import android.Manifest
+import android.content.ContentProviderOperation
+import android.provider.ContactsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import de.thomaskuenneth.smsrelay.test.BuildConfig
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,18 +19,65 @@ class SmsRelayInstrumentedTest {
     private val appContext = InstrumentationRegistry.getInstrumentation().targetContext
 
     @get:Rule
-    var permissionRule: GrantPermissionRule =
-        GrantPermissionRule.grant(Manifest.permission.READ_CONTACTS)
+    var permissionRule: GrantPermissionRule = GrantPermissionRule.grant(
+        Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS
+    )
 
-    @Test
-    fun `number with blanks can be matched to name`() {
-        val name = appContext.getName(BuildConfig.TEST_PHONE_01)
-        assertEquals(BuildConfig.TEST_NAME_01, name)
+    @Before
+    fun seedContact() {
+        removeContact()
+        val operations = arrayListOf(
+            ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null).build(),
+            ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0).withValue(
+                    ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+                ).withValue(
+                    ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, CONTACT_NAME
+                ).build(),
+            ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0).withValue(
+                    ContactsContract.Data.MIMETYPE,
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+                ).withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, NUMBER_WITH_BLANKS)
+                .withValue(
+                    ContactsContract.CommonDataKinds.Phone.TYPE,
+                    ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                ).build()
+        )
+        appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations)
+    }
+
+    @After
+    fun removeContact() {
+        appContext.contentResolver.delete(
+            ContactsContract.RawContacts.CONTENT_URI,
+            "${ContactsContract.RawContacts.DISPLAY_NAME_PRIMARY} = ?",
+            arrayOf(CONTACT_NAME)
+        )
     }
 
     @Test
-    fun `number without blanks can be matched to name`() {
-        val name = appContext.getName(BuildConfig.TEST_PHONE_02)
-        assertEquals(BuildConfig.TEST_NAME_01, name)
+    fun numberWithBlanksCanBeMatchedToName() {
+        assertEquals(CONTACT_NAME, appContext.getName(NUMBER_WITH_BLANKS))
+    }
+
+    @Test
+    fun numberWithoutBlanksCanBeMatchedToName() {
+        assertEquals(CONTACT_NAME, appContext.getName(NUMBER_WITHOUT_BLANKS))
+    }
+
+    @Test
+    fun anUnknownNumberIsReportedAsItIs() {
+        assertEquals(UNKNOWN_NUMBER, appContext.getName(UNKNOWN_NUMBER))
+    }
+
+    private companion object {
+        const val CONTACT_NAME = "AaSmsRelay TestContact"
+        const val NUMBER_WITH_BLANKS = "+49 170 1234567"
+        val NUMBER_WITHOUT_BLANKS = NUMBER_WITH_BLANKS.filterNot(Char::isWhitespace)
+        const val UNKNOWN_NUMBER = "+49 160 7654321"
     }
 }

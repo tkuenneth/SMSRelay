@@ -8,15 +8,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -25,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -55,7 +61,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = defaultColorScheme()) {
                 val granted by flow.collectAsState()
-                MainScreen(granted = granted) { launcher.launch(permissions) }
+                val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
+                val uiState by viewModel.uiState.collectAsState()
+                val testMailSubject = stringResource(
+                    R.string.test_mail_subject, stringResource(R.string.app_name)
+                )
+                val testMailText = stringResource(R.string.test_mail_text)
+                SideEffect(viewModel) { viewModel.initialize() }
+                MainScreen(
+                    granted = granted,
+                    uiState = uiState,
+                    fields = viewModel.fields,
+                    callbacks = SettingsCallbacks(
+                        onSendTestMail = {
+                            viewModel.sendTestMail(testMailSubject, testMailText)
+                        },
+                        onContinue = viewModel::showMainUi
+                    ),
+                    requestPermissionsCallback = { launcher.launch(permissions) },
+                    openSettingsCallback = viewModel::showSettings
+                )
             }
         }
     }
@@ -72,13 +97,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainScreen(granted: Boolean, requestPermissionsCallback: () -> Unit) {
+fun MainScreen(
+    granted: Boolean,
+    uiState: SettingsUiState,
+    fields: SettingsFields,
+    callbacks: SettingsCallbacks,
+    requestPermissionsCallback: () -> Unit,
+    openSettingsCallback: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(color = MaterialTheme.colorScheme.background)
-            .safeContentPadding(),
-        verticalArrangement = Arrangement.Center,
+            .safeContentPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -107,6 +140,22 @@ fun MainScreen(granted: Boolean, requestPermissionsCallback: () -> Unit) {
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
+        }
+        if (uiState.showSettings) {
+            SettingsSection(
+                uiState = uiState,
+                fields = fields,
+                callbacks = callbacks,
+                modifier = Modifier.padding(top = 24.dp)
+            )
+        } else {
+            FilledTonalButton(
+                onClick = openSettingsCallback,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.padding(top = 24.dp)
+            ) {
+                Text(stringResource(R.string.button_settings))
+            }
         }
     }
 }

@@ -13,21 +13,8 @@ import android.telephony.PhoneNumberUtils
 import android.util.Log
 import androidx.annotation.StringRes
 import de.thomaskuenneth.smsrelay.SmsReceivedBroadcastReceiver.Companion.TAG
-import java.io.ByteArrayInputStream
 import java.lang.Thread.sleep
-import java.util.Properties
-import javax.activation.DataHandler
-import javax.mail.Authenticator
 import javax.mail.FolderNotFoundException
-import javax.mail.Message
-import javax.mail.PasswordAuthentication
-import javax.mail.Session
-import javax.mail.Transport
-import javax.mail.internet.InternetAddress
-import javax.mail.internet.MimeBodyPart
-import javax.mail.internet.MimeMessage
-import javax.mail.internet.MimeMultipart
-import javax.mail.util.ByteArrayDataSource
 import kotlin.concurrent.thread
 
 private val inbox = mutableMapOf<String, MutableList<Pair<Long, String>>>()
@@ -109,53 +96,13 @@ class SmsReceivedBroadcastReceiver : BroadcastReceiver() {
     }
 }
 
-fun sendEmail(subject: String, text: String, images: List<Pair<ByteArray, String>>) {
+fun Context.sendEmail(subject: String, text: String, images: List<Pair<ByteArray, String>>) {
     thread {
-        val props = Properties()
-        props["mail.smtp.host"] = BuildConfig.SMTP_HOST
-        props["mail.smtp.port"] = BuildConfig.SMTP_PORT
-        props["mail.smtp.auth"] = true
-        props["mail.smtp.starttls.enable"] = true
-        props["mail.smtp.socketFactory.class"] = "javax.net.ssl.SSLSocketFactory"
-        val auth = object : Authenticator() {
-            override fun getPasswordAuthentication(): PasswordAuthentication {
-                return PasswordAuthentication(
-                    BuildConfig.SMTP_USERNAME, BuildConfig.SMTP_PASSWORD
-                )
-            }
-        }
-        try {
-            MimeMessage(Session.getInstance(props, auth)).run {
-                setFrom(InternetAddress(BuildConfig.SMTP_FROM))
-                setRecipients(
-                    Message.RecipientType.TO, InternetAddress.parse(BuildConfig.SMTP_TO)
-                )
-                setSubject(subject)
-                val multipart = MimeMultipart()
-                val bodyPart = MimeBodyPart()
-                bodyPart.setText(text)
-                multipart.addBodyPart(bodyPart)
-                images.forEachIndexed { index, pair ->
-                    ByteArrayInputStream(pair.first).use { stream ->
-                        val messageBodyPart = MimeBodyPart()
-                        val mimeType = pair.second
-                        val ext = mimeType.split("/")[1]
-                        messageBodyPart.setDataHandler(
-                            DataHandler(
-                                ByteArrayDataSource(
-                                    stream, mimeType
-                                )
-                            )
-                        )
-                        messageBodyPart.fileName = "image_${1 + index}.$ext"
-                        multipart.addBodyPart(messageBodyPart)
-                    }
-                }
-                setContent(multipart)
-                Transport.send(this)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "sendEmail()", e)
+        val settings = EncryptedSettingsRepository(this).read()
+        if (settings.isComplete) {
+            JavaMailMailer.send(settings, subject, text, images)
+        } else {
+            Log.e(TAG, "sendEmail(): the SMTP settings are incomplete")
         }
     }
 }
