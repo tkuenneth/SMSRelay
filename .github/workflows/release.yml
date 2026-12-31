@@ -1,0 +1,241 @@
+name: Build and Release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TZ: UTC
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version_name: ${{ steps.version_info.outputs.version_name }}
+      signing_build_tools: ${{ steps.bt.outputs.version }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+      - name: Read build-tools version for signing
+        id: bt
+        run: |
+          VERSION=$(grep -E '^[[:space:]]*release\.buildToolsVersion[[:space:]]*=' gradle.properties | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then
+            echo "Error: release.buildToolsVersion '$VERSION' is missing or malformed."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install the build-tools used for signing
+        env:
+          SIGNING_BUILD_TOOLS: ${{ steps.bt.outputs.version }}
+        run: |
+          if [ -z "$ANDROID_HOME" ]; then
+            echo "Error: ANDROID_HOME is not set."
+            exit 1
+          fi
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Error: no sdkmanager at $SDKMANAGER"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "build-tools;${SIGNING_BUILD_TOOLS}"
+
+      - name: Ensure local.properties is not used in CI
+        run: rm -f local.properties
+
+      - name: Grant rights
+        run: chmod +x gradlew
+
+      - name: Get Version Info
+        id: version_info
+        run: |
+          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+')
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "Error: could not read a numeric versionCode from app/build.gradle.kts (got '$VERSION_CODE')"
+            exit 1
+          fi
+          if ! [[ "$VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]]; then
+            echo "Error: unexpected versionName '$VERSION_NAME'"
+            exit 1
+          fi
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease
+
+      - name: Collect aligned APK and release notes
+        env:
+          VERSION_CODE: ${{ steps.version_info.outputs.version_code }}
+          SIGNING_BUILD_TOOLS: ${{ steps.bt.outputs.version }}
+          OUT: ${{ runner.temp }}/out
+        run: |
+          mkdir -p "$OUT"
+          "$ANDROID_HOME/build-tools/$SIGNING_BUILD_TOOLS/zipalign" -v -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$OUT/app-release-aligned.apk"
+          CHANGELOG_FILE="fastlane/metadata/android/en-US/changelogs/${VERSION_CODE}.txt"
+          if [ ! -f "$CHANGELOG_FILE" ]; then
+            echo "Error: $CHANGELOG_FILE is missing. Write the release notes before releasing."
+            exit 1
+          fi
+          cp "$CHANGELOG_FILE" "$OUT/release_notes.txt"
+
+      - name: Store aligned, unsigned APK for the publish job
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch aligned, unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          path: ${{ runner.temp }}/in
+
+      - name: Install Android build-tools (apksigner)
+        env:
+          SIGNING_BUILD_TOOLS: ${{ needs.build.outputs.signing_build_tools }}
+        run: |
+          if ! [[ "$SIGNING_BUILD_TOOLS" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then
+            echo "Error: unexpected build-tools version '$SIGNING_BUILD_TOOLS'"
+            exit 1
+          fi
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "build-tools;${SIGNING_BUILD_TOOLS}"
+
+      - name: Sign APK
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          SIGNING_BUILD_TOOLS: ${{ needs.build.outputs.signing_build_tools }}
+        run: |
+          KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          ( umask 077; printf '%s' "$SIGNING_KEY" | base64 -d > "$KEYSTORE" )
+
+          ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/$SIGNING_BUILD_TOOLS"
+          if [ ! -d "$ANDROID_BUILD_TOOLS" ]; then
+            echo "Error: build-tools '$SIGNING_BUILD_TOOLS' (release.buildToolsVersion) is not installed."
+            exit 1
+          fi
+
+          ALIGNED_APK="$RUNNER_TEMP/in/app-release-aligned.apk"
+          SIGNED_APK="$RUNNER_TEMP/app-release.apk"
+
+          "$ANDROID_BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-pass env:KEY_STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --ks-key-alias "$ALIAS" \
+            --v2-signing-enabled true \
+            --v3-signing-enabled false \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          echo "signedReleaseFile=$SIGNED_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.version_name }}
+          APK: ${{ steps.sign.outputs.signedReleaseFile }}
+          NOTES: ${{ runner.temp }}/in/release_notes.txt
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || ! git check-ref-format "refs/tags/$TAG"; then
+            echo "Error: unexpected versionName '$TAG'"
+            exit 1
+          fi
+
+          set +e
+          git ls-remote --exit-code --tags "https://github.com/${REPO}.git" "refs/tags/$TAG" >/dev/null 2>&1
+          LS_REMOTE=$?
+          set -e
+          if [ "$LS_REMOTE" -eq 0 ]; then
+            echo "Error: tag $TAG already exists. Bump versionName before releasing."
+            exit 1
+          elif [ "$LS_REMOTE" -ne 2 ]; then
+            echo "Error: could not check tags (git ls-remote exit code $LS_REMOTE)."
+            exit 1
+          fi
+
+          rollback() {
+            echo "Release failed, rolling back."
+            gh release delete "$TAG" --repo "$REPO" --yes || true
+          }
+          trap 'rollback' ERR
+          trap 'rollback; exit 1' INT TERM
+
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "Release $TAG" \
+            --notes-file "$NOTES" \
+            "$APK"
+
+          trap - ERR INT TERM
+          echo "Created https://github.com/${REPO}/releases/tag/${TAG}"
+
+  cleanup:
+    needs: [build, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build.outputs.artifact_id != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete unsigned APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        continue-on-error: true
+        run: |
+          if ! [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "Error: unexpected artifact id '$ARTIFACT_ID'"
+            exit 1
+          fi
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}"
