@@ -19,3 +19,4 @@ output.json
 *.hprof
 .cxx/
 kotlin-js-store/
+__pycache__/

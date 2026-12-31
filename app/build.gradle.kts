@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.PathSensitivity
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -44,6 +46,23 @@ android {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
         }
     }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.inputs.dir(rootProject.file("artwork"))
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                    .withPropertyName("artwork")
+                test.inputs.files(fileTree("src/main/res") { include("drawable/**", "mipmap*/**") })
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                    .withPropertyName("icons")
+                test.inputs.file(rootProject.file("app/src/main/ic_launcher-playstore.png"))
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                    .withPropertyName("storeIcon")
+            }
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -75,7 +94,13 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     testImplementation(libs.junit)
+    testImplementation(libs.truth)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.junit)
+    testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 

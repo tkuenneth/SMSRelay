@@ -19,3 +19,8 @@ Licensed under the MIT License, see [LICENSE](LICENSE).
 ### Development
 
 A debug build installs beside a release build, as *SMS Relay (Debug)*.
+
+The app icon is drawn by `artwork/render_app_icon.py`, which writes the SVG, the launcher
+layers and the store icon, and the repository's social media preview by
+`artwork/render_github_preview.py`. Run them after changing a drawing; a test keeps the
+committed files and the scripts in step.

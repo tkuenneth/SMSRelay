@@ -22,20 +22,27 @@ class MainScreenOnDeviceTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private var continued = false
+    private var restrictionsOpened = false
     private var settingsOpened = false
     private lateinit var fields: SettingsFields
 
     private fun string(resId: Int) = context.getString(resId)
 
+    private fun restrictionsMessage() = context.getString(
+        R.string.unused_app_restrictions, string(R.string.app_name)
+    )
+
     private fun show(
         settings: SmtpSettings = COMPLETE,
         uiState: SettingsUiState = SettingsUiState(),
-        granted: Boolean = true
+        granted: Boolean = true,
+        unusedAppRestricted: Boolean = false
     ) {
         fields = SettingsFields(settings)
         composeTestRule.setContent {
             MainScreen(
                 granted = granted,
+                unusedAppRestricted = unusedAppRestricted,
                 uiState = uiState,
                 fields = fields,
                 callbacks = SettingsCallbacks(
@@ -43,9 +50,30 @@ class MainScreenOnDeviceTest {
                     onContinue = { continued = true }
                 ),
                 requestPermissionsCallback = {},
+                openUnusedAppRestrictionsCallback = { restrictionsOpened = true },
                 openSettingsCallback = { settingsOpened = true }
             )
         }
+    }
+
+    @Test
+    fun aRestrictedAppAsksTheUserToKeepItActive() {
+        show(unusedAppRestricted = true)
+
+        composeTestRule.onNodeWithText(restrictionsMessage()).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.button_unused_app_restrictions))
+            .performClick()
+
+        assertTrue(restrictionsOpened)
+    }
+
+    @Test
+    fun anUnrestrictedAppSaysNothingAboutBeingPaused() {
+        show()
+
+        composeTestRule.onNodeWithText(restrictionsMessage()).assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(R.string.button_unused_app_restrictions))
+            .assertDoesNotExist()
     }
 
     @Test
@@ -56,12 +84,14 @@ class MainScreenOnDeviceTest {
         composeTestRule.onNodeWithText(string(R.string.label_password)).assertExists()
         composeTestRule.onNodeWithText(string(R.string.label_to)).assertExists()
         composeTestRule.onNodeWithText(string(R.string.button_continue)).assertIsNotEnabled()
+        composeTestRule.onNodeWithText(string(R.string.button_test_mail)).assertIsNotEnabled()
     }
 
     @Test
     fun completeSettingsLetTheUserContinue() {
         show()
 
+        composeTestRule.onNodeWithText(string(R.string.button_test_mail)).assertIsEnabled()
         composeTestRule.onNodeWithText(string(R.string.button_continue)).assertIsEnabled()
         composeTestRule.onNodeWithText(string(R.string.button_continue)).performClick()
 

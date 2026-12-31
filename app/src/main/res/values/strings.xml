@@ -26,4 +26,6 @@
     <string name="button_continue">Continue</string>
     <string name="button_settings">Mail server settings</string>
     <string name="test_mail_failed">The test mail could not be sent. Please check the settings.</string>
+    <string name="unused_app_restrictions">Android pauses apps that have not been opened for a few months. %1$s would then stop forwarding messages. Turn off \"Pause app activity if unused\" in the app settings.</string>
+    <string name="button_unused_app_restrictions">Open app settings</string>
 </resources>

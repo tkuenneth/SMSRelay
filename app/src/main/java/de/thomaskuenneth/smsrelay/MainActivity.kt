@@ -15,9 +15,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -25,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -35,6 +38,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.content.PackageManagerCompat
+import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -46,6 +52,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val flow = MutableStateFlow(false)
+    private val restricted = MutableStateFlow(false)
     private val permissions = arrayOf(
         Manifest.permission.RECEIVE_SMS,
         Manifest.permission.READ_SMS,
@@ -62,6 +69,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val unusedAppRestrictionsLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            checkUnusedAppRestrictions()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -69,6 +81,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = defaultColorScheme()) {
                 val granted by flow.collectAsState()
+                val unusedAppRestricted by restricted.collectAsState()
                 val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
                 val uiState by viewModel.uiState.collectAsState()
                 val testMailSubject = stringResource(
@@ -78,6 +91,7 @@ class MainActivity : ComponentActivity() {
                 SideEffect(viewModel) { viewModel.initialize() }
                 MainScreen(
                     granted = granted,
+                    unusedAppRestricted = unusedAppRestricted,
                     uiState = uiState,
                     fields = viewModel.fields,
                     callbacks = SettingsCallbacks(
@@ -87,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         onContinue = viewModel::showMainUi
                     ),
                     requestPermissionsCallback = { launcher.launch(permissions) },
+                    openUnusedAppRestrictionsCallback = ::openUnusedAppRestrictions,
                     openSettingsCallback = viewModel::showSettings
                 )
             }
@@ -96,6 +111,24 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         checkPermissions()
+        checkUnusedAppRestrictions()
+    }
+
+    private fun openUnusedAppRestrictions() {
+        val intent = IntentCompat.createManageUnusedAppRestrictionsIntent(this, packageName)
+        try {
+            unusedAppRestrictionsLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "openUnusedAppRestrictions()", e)
+        }
+    }
+
+    private fun checkUnusedAppRestrictions() {
+        val future = PackageManagerCompat.getUnusedAppRestrictionsStatus(this)
+        future.addListener(
+            { restricted.update { isUnusedAppRestricted(future.get()) } },
+            ContextCompat.getMainExecutor(this)
+        )
     }
 
     private fun openAppDetails() {
@@ -124,19 +157,23 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(
     granted: Boolean,
+    unusedAppRestricted: Boolean,
     uiState: SettingsUiState,
     fields: SettingsFields,
     callbacks: SettingsCallbacks,
     requestPermissionsCallback: () -> Unit,
+    openUnusedAppRestrictionsCallback: () -> Unit,
     openSettingsCallback: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(color = MaterialTheme.colorScheme.background)
-            .safeContentPadding()
             .imePadding()
-            .verticalScroll(rememberScrollState()),
+            .fadingEdgeForScreens(reachesNavigationBar = !WindowInsets.isImeVisible)
+            .verticalScroll(rememberScrollState())
+            .safeDrawingPadding()
+            .padding(CONTENT_SIDE_SPACING),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -166,6 +203,23 @@ fun MainScreen(
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
+        if (unusedAppRestricted) {
+            Text(
+                text = stringResource(
+                    R.string.unused_app_restrictions, stringResource(R.string.app_name)
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 24.dp)
+            )
+            TextButton(
+                onClick = openUnusedAppRestrictionsCallback,
+                shapes = ButtonDefaults.shapes()
+            ) {
+                Text(stringResource(R.string.button_unused_app_restrictions))
+            }
+        }
         if (uiState.showSettings) {
             SettingsSection(
                 uiState = uiState,
@@ -189,3 +243,11 @@ fun shouldOpenAppDetails(
     results: Map<String, Boolean>,
     showsRationale: (String) -> Boolean
 ) = results.any { (permission, granted) -> !granted && !showsRationale(permission) }
+
+fun isUnusedAppRestricted(status: Int) = when (status) {
+    UnusedAppRestrictionsConstants.API_30_BACKPORT,
+    UnusedAppRestrictionsConstants.API_30,
+    UnusedAppRestrictionsConstants.API_31 -> true
+
+    else -> false
+}
