@@ -13,90 +13,44 @@ import android.util.Log
 import androidx.annotation.StringRes
 import de.thomaskuenneth.smsrelay.SmsReceivedBroadcastReceiver.Companion.TAG
 import java.io.FileNotFoundException
-import java.lang.Thread.sleep
-import kotlin.concurrent.thread
 
 class SmsReceivedBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val result = goAsync()
         when (intent?.action) {
-            Telephony.Sms.Intents.SMS_RECEIVED_ACTION -> context.handleSms(result, intent)
-            Telephony.Sms.Intents.WAP_PUSH_RECEIVED_ACTION -> context.handleMms(result)
+            Telephony.Sms.Intents.SMS_RECEIVED_ACTION -> context.handleSms(intent)
+            Telephony.Sms.Intents.WAP_PUSH_RECEIVED_ACTION -> context.enqueueMmsMail()
 
-            else -> {
-                Log.e(TAG, "unexpected action: ${intent?.action}")
-                result.finish()
-            }
+            else -> Log.e(TAG, "unexpected action: ${intent?.action}")
         }
     }
 
-    private fun Context.handleSms(result: PendingResult, intent: Intent) {
-        getMessagesFromIntent(intent)?.forEach { message ->
-            message.originatingAddress?.let { address ->
-                inbox.add(address, orderOf(message.userData, System.nanoTime()), message.messageBody)
-            }
+    private fun Context.handleSms(intent: Intent) {
+        val messages = getMessagesFromIntent(intent).orEmpty().filterNotNull()
+        val address = messages.firstNotNullOfOrNull { message -> message.originatingAddress }
+        if (address == null) {
+            Log.e(TAG, "handleSms(): no originating address")
+            return
         }
-        thread {
-            try {
-                sleep(WAIT_FOR_FURTHER_PARTS)
-                inbox.drain().forEach { (address, text) ->
-                    sendEmail(
-                        subject = getSubject(R.string.subject_new_message, address),
-                        text = text,
-                        images = emptyList()
-                    )
-                }
-            } catch (e: InterruptedException) {
-                Log.e(TAG, "handleSms()", e)
-            } finally {
-                result.finish()
-            }
-        }
-    }
-
-    private fun Context.handleMms(result: PendingResult) {
-        // This is hacky; we need to find a way to connect the id from the intent with
-        // the content provider
-        thread {
-            try {
-                sleep(WAIT_FOR_FURTHER_PARTS)
-                getLatestMMS { subject, text, images ->
-                    sendEmail(
-                        subject = subject, text = text, images = images
-                    )
-                }
-            } catch (e: InterruptedException) {
-                Log.e(TAG, "handleMms()", e)
-            } finally {
-                result.finish()
-            }
-        }
+        enqueueMail(
+            kind = KIND_MESSAGE,
+            address = address,
+            text = textOf(messages.map { message -> message.messageBody.orEmpty() })
+        )
     }
 
     companion object {
         val TAG: String = SmsReceivedBroadcastReceiver::class.java.simpleName
-
-        private const val WAIT_FOR_FURTHER_PARTS = 3000L
-
-        private val inbox = SmsInbox()
     }
 }
 
-fun Context.sendEmail(subject: String, text: String, images: List<Pair<ByteArray, String>>) {
-    val settings = EncryptedSettingsRepository(this).read()
-    if (settings.isComplete) {
-        JavaMailMailer.send(settings, subject, text, images)
-    } else {
-        Log.e(TAG, "sendEmail(): the SMTP settings are incomplete")
-    }
-}
+fun textOf(parts: List<String>) = parts.joinToString("")
 
 fun Context.getLatestMMS(callback: (String, String, List<Pair<ByteArray, String>>) -> Unit) {
     var text = getString(R.string.unknown)
     var subject = getString(R.string.unknown)
     val images = mutableListOf<Pair<ByteArray, String>>()
     contentResolver.query(
-        Mms.CONTENT_URI, arrayOf(Mms._ID), null, null, Mms.Inbox.DEFAULT_SORT_ORDER
+        Mms.Inbox.CONTENT_URI, arrayOf(Mms._ID), null, null, Mms.Inbox.DEFAULT_SORT_ORDER
     )?.use { cursorInbox ->
         if (cursorInbox.moveToNext()) {
             val messageId = cursorInbox.getString(0)
@@ -163,20 +117,25 @@ fun Context.getName(phoneNumber: String): String {
         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
     )
     val normalizedIncoming = normalizePhoneNumber(phoneNumber)
-    contentResolver.query(
-        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection, null, null, null
-    )?.use { cursor ->
-        while (cursor.moveToNext()) {
-            val number =
-                cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER))
-            val normalizedCurrent = normalizePhoneNumber(number)
-            if (normalizedIncoming.contains(normalizedCurrent) || normalizedCurrent.contains(
-                    normalizedIncoming
-                )
-            ) {
-                return cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME))
+    try {
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection, null, null, null
+        )?.use { cursor ->
+            val indexNumber =
+                cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val indexName =
+                cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val normalizedCurrent = normalizePhoneNumber(cursor.getString(indexNumber))
+                if (normalizedIncoming.contains(normalizedCurrent) ||
+                    normalizedCurrent.contains(normalizedIncoming)
+                ) {
+                    return cursor.getString(indexName)
+                }
             }
         }
+    } catch (e: SecurityException) {
+        Log.e(TAG, "getName(): reading the contacts is not allowed", e)
     }
     return phoneNumber
 }

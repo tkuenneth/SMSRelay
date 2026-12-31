@@ -6,7 +6,6 @@ import android.content.Context.MODE_PRIVATE
 import android.content.Intent
 import android.telephony.TelephonyManager
 import androidx.core.content.edit
-import kotlin.concurrent.thread
 
 const val KEY_INCOMING_NUMBER = "incomingNumber"
 
@@ -16,35 +15,26 @@ class PhoneStateBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (TelephonyManager.ACTION_PHONE_STATE_CHANGED != intent?.action) return
         val prefs = context.getSharedPreferences(MainActivity.TAG, MODE_PRIVATE)
+        val stored = prefs.getString(KEY_INCOMING_NUMBER, "").orEmpty()
         when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
             TelephonyManager.EXTRA_STATE_RINGING -> prefs.edit {
                 putString(
-                    KEY_INCOMING_NUMBER,
-                    ringingNumber(
+                    KEY_INCOMING_NUMBER, ringingNumber(
                         intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER),
+                        stored,
                         context.getString(R.string.unknown)
                     )
                 )
             }
 
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> prefs.edit {
+                putString(KEY_INCOMING_NUMBER, "")
+            }
+
             TelephonyManager.EXTRA_STATE_IDLE -> {
-                val incoming = prefs.getString(KEY_INCOMING_NUMBER, "").orEmpty()
                 prefs.edit { putString(KEY_INCOMING_NUMBER, "") }
-                if (incoming.isNotEmpty()) {
-                    val result = goAsync()
-                    thread {
-                        try {
-                            context.sendEmail(
-                                subject = context.getSubject(
-                                    R.string.subject_missed_call, incoming
-                                ),
-                                text = "",
-                                images = emptyList()
-                            )
-                        } finally {
-                            result.finish()
-                        }
-                    }
+                if (stored.isNotEmpty()) {
+                    context.enqueueMail(kind = KIND_CALL, address = stored, text = "")
                 }
             }
 
@@ -53,5 +43,8 @@ class PhoneStateBroadcastReceiver : BroadcastReceiver() {
     }
 }
 
-fun ringingNumber(incoming: String?, unknown: String) =
-    if (incoming.isNullOrEmpty()) unknown else incoming
+fun ringingNumber(incoming: String?, stored: String, unknown: String) = when {
+    !incoming.isNullOrEmpty() -> incoming
+    stored.isNotEmpty() -> stored
+    else -> unknown
+}
