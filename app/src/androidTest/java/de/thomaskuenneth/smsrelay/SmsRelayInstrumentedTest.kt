@@ -16,12 +16,13 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SmsRelayInstrumentedTest {
 
-    private val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private val appContext = instrumentation.targetContext
 
     @get:Rule
-    var permissionRule: GrantPermissionRule = GrantPermissionRule.grant(
-        Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS
-    )
+    var permissionRule: GrantPermissionRule =
+        GrantPermissionRule.grant(Manifest.permission.READ_CONTACTS)
 
     @Before
     fun seedContact() {
@@ -47,16 +48,27 @@ class SmsRelayInstrumentedTest {
                     ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
                 ).build()
         )
-        appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations)
+        asShell { appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations) }
     }
 
     @After
     fun removeContact() {
-        appContext.contentResolver.delete(
-            ContactsContract.RawContacts.CONTENT_URI,
-            "${ContactsContract.RawContacts.DISPLAY_NAME_PRIMARY} = ?",
-            arrayOf(CONTACT_NAME)
-        )
+        asShell {
+            appContext.contentResolver.delete(
+                ContactsContract.RawContacts.CONTENT_URI,
+                "${ContactsContract.RawContacts.DISPLAY_NAME_PRIMARY} = ?",
+                arrayOf(CONTACT_NAME)
+            )
+        }
+    }
+
+    private fun <T> asShell(block: () -> T): T {
+        instrumentation.uiAutomation.adoptShellPermissionIdentity(Manifest.permission.WRITE_CONTACTS)
+        return try {
+            block()
+        } finally {
+            instrumentation.uiAutomation.dropShellPermissionIdentity()
+        }
     }
 
     @Test

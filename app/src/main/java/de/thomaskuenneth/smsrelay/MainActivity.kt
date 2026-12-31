@@ -1,8 +1,13 @@
 package de.thomaskuenneth.smsrelay
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,8 +55,11 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.READ_CONTACTS
     )
     private val launcher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
-            flow.update { permissions.all { permission -> permission.value } }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            flow.update { results.all { result -> result.value } }
+            if (shouldOpenAppDetails(results, ::shouldShowRequestPermissionRationale)) {
+                openAppDetails()
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +90,18 @@ class MainActivity : ComponentActivity() {
                     openSettingsCallback = viewModel::showSettings
                 )
             }
+        }
+    }
+
+    private fun openAppDetails() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "openAppDetails()", e)
         }
     }
 
@@ -159,3 +179,8 @@ fun MainScreen(
         }
     }
 }
+
+fun shouldOpenAppDetails(
+    results: Map<String, Boolean>,
+    showsRationale: (String) -> Boolean
+) = results.any { (permission, granted) -> !granted && !showsRationale(permission) }

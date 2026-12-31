@@ -48,39 +48,38 @@ object JavaMailMailer : Mailer {
             }
         }
         return try {
-            MimeMessage(Session.getInstance(props, auth)).run {
-                setFrom(InternetAddress(settings.from))
-                setRecipients(
-                    Message.RecipientType.TO, InternetAddress.parse(settings.to)
-                )
-                setSubject(subject)
-                val multipart = MimeMultipart()
-                val bodyPart = MimeBodyPart()
-                bodyPart.setText(text)
-                multipart.addBodyPart(bodyPart)
-                images.forEachIndexed { index, pair ->
-                    ByteArrayInputStream(pair.first).use { stream ->
-                        val messageBodyPart = MimeBodyPart()
-                        val mimeType = pair.second
-                        val ext = mimeType.split("/")[1]
-                        messageBodyPart.setDataHandler(
-                            DataHandler(
-                                ByteArrayDataSource(
-                                    stream, mimeType
-                                )
-                            )
-                        )
-                        messageBodyPart.fileName = "image_${1 + index}.$ext"
-                        multipart.addBodyPart(messageBodyPart)
-                    }
-                }
-                setContent(multipart)
-                Transport.send(this)
-            }
+            Transport.send(
+                mailMessage(Session.getInstance(props, auth), settings, subject, text, images)
+            )
             true
         } catch (e: Exception) {
             Log.e(TAG, "send()", e)
             false
         }
     }
+}
+
+fun mailMessage(
+    session: Session,
+    settings: SmtpSettings,
+    subject: String,
+    text: String,
+    images: List<Pair<ByteArray, String>>
+): MimeMessage = MimeMessage(session).apply {
+    setFrom(InternetAddress(settings.from))
+    setRecipients(Message.RecipientType.TO, InternetAddress.parse(settings.to))
+    setSubject(subject)
+    val multipart = MimeMultipart()
+    val bodyPart = MimeBodyPart()
+    bodyPart.setText(text)
+    multipart.addBodyPart(bodyPart)
+    images.forEachIndexed { index, (bytes, mimeType) ->
+        ByteArrayInputStream(bytes).use { stream ->
+            val messageBodyPart = MimeBodyPart()
+            messageBodyPart.setDataHandler(DataHandler(ByteArrayDataSource(stream, mimeType)))
+            messageBodyPart.fileName = "image_${1 + index}.${mimeType.substringAfterLast("/")}"
+            multipart.addBodyPart(messageBodyPart)
+        }
+    }
+    setContent(multipart)
 }

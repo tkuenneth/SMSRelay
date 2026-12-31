@@ -1,6 +1,5 @@
 package de.thomaskuenneth.smsrelay
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,11 +12,9 @@ import android.telephony.PhoneNumberUtils
 import android.util.Log
 import androidx.annotation.StringRes
 import de.thomaskuenneth.smsrelay.SmsReceivedBroadcastReceiver.Companion.TAG
+import java.io.FileNotFoundException
 import java.lang.Thread.sleep
-import javax.mail.FolderNotFoundException
 import kotlin.concurrent.thread
-
-private val inbox = mutableMapOf<String, MutableList<Pair<Long, String>>>()
 
 class SmsReceivedBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -35,44 +32,24 @@ class SmsReceivedBroadcastReceiver : BroadcastReceiver() {
 
     private fun Context.handleSms(result: PendingResult, intent: Intent) {
         getMessagesFromIntent(intent)?.forEach { message ->
-            val order = with(System.nanoTime()) {
-                message.userData?.let { userData ->
-                    if (userData.size > 5) {
-                        userData[5].toLong()
-                    } else this
-                } ?: this
+            message.originatingAddress?.let { address ->
+                inbox.add(address, orderOf(message.userData, System.nanoTime()), message.messageBody)
             }
-            thread {
-                synchronized(inbox) {
-                    message.originatingAddress?.let { key ->
-                        val list = if (inbox.containsKey(key)) inbox[key]
-                            ?: mutableListOf() else mutableListOf()
-                        list.add(Pair(order, message.messageBody))
-                        inbox[key] = list
-                    }
+        }
+        thread {
+            try {
+                sleep(WAIT_FOR_FURTHER_PARTS)
+                inbox.drain().forEach { (address, text) ->
+                    sendEmail(
+                        subject = getSubject(R.string.subject_new_message, address),
+                        text = text,
+                        images = emptyList()
+                    )
                 }
-                try {
-                    sleep(3000L)
-                } catch (e: InterruptedException) {
-                    Log.e(TAG, "handleSms()", e)
-                }
-                synchronized(inbox) {
-                    if (inbox.isNotEmpty()) {
-                        inbox.keys.forEach { originatingAddress ->
-                            inbox[originatingAddress]?.let { list ->
-                                val sorted = list.sortedBy { it.first }
-                                val joinedMessage = sorted.joinToString { (_, second) -> second }
-                                sendEmail(
-                                    subject = getSubject(
-                                        R.string.subject_new_message, originatingAddress
-                                    ), text = joinedMessage, images = emptyList()
-                                )
-                            }
-                        }
-                        inbox.clear()
-                        result.finish()
-                    }
-                }
+            } catch (e: InterruptedException) {
+                Log.e(TAG, "handleSms()", e)
+            } finally {
+                result.finish()
             }
         }
     }
@@ -81,29 +58,36 @@ class SmsReceivedBroadcastReceiver : BroadcastReceiver() {
         // This is hacky; we need to find a way to connect the id from the intent with
         // the content provider
         thread {
-            sleep(3000)
-            getLatestMMS { subject, text, images ->
-                sendEmail(
-                    subject = subject, text = text, images = images
-                )
+            try {
+                sleep(WAIT_FOR_FURTHER_PARTS)
+                getLatestMMS { subject, text, images ->
+                    sendEmail(
+                        subject = subject, text = text, images = images
+                    )
+                }
+            } catch (e: InterruptedException) {
+                Log.e(TAG, "handleMms()", e)
+            } finally {
+                result.finish()
             }
-            result.finish()
         }
     }
 
     companion object {
         val TAG: String = SmsReceivedBroadcastReceiver::class.java.simpleName
+
+        private const val WAIT_FOR_FURTHER_PARTS = 3000L
+
+        private val inbox = SmsInbox()
     }
 }
 
 fun Context.sendEmail(subject: String, text: String, images: List<Pair<ByteArray, String>>) {
-    thread {
-        val settings = EncryptedSettingsRepository(this).read()
-        if (settings.isComplete) {
-            JavaMailMailer.send(settings, subject, text, images)
-        } else {
-            Log.e(TAG, "sendEmail(): the SMTP settings are incomplete")
-        }
+    val settings = EncryptedSettingsRepository(this).read()
+    if (settings.isComplete) {
+        JavaMailMailer.send(settings, subject, text, images)
+    } else {
+        Log.e(TAG, "sendEmail(): the SMTP settings are incomplete")
     }
 }
 
@@ -124,7 +108,7 @@ fun Context.getLatestMMS(callback: (String, String, List<Pair<ByteArray, String>
                 null
             )?.use { cursorPart ->
                 if (cursorPart.moveToNext()) {
-                    val indexText = cursorPart.getColumnIndex(Mms.Part.TEXT)
+                    val indexText = cursorPart.getColumnIndexOrThrow(Mms.Part.TEXT)
                     text = cursorPart.getString(indexText)
                 }
                 contentResolver.query(
@@ -156,7 +140,7 @@ fun Context.getLatestMMS(callback: (String, String, List<Pair<ByteArray, String>
                                     it?.readBytes()
                                         ?.let { bytes -> images.add(Pair(bytes, contentType)) }
                                 }
-                            } catch (e: FolderNotFoundException) {
+                            } catch (e: FileNotFoundException) {
                                 Log.e(TAG, "openInputStream()", e)
                             }
                         }
@@ -173,7 +157,6 @@ fun Context.getSubject(@StringRes subject: Int, address: String?) = getString(
     if (address?.isNotEmpty() == true) getName(address) else getString(R.string.unknown_sender)
 )
 
-@SuppressLint("Range")
 fun Context.getName(phoneNumber: String): String {
     val projection = arrayOf(
         ContactsContract.CommonDataKinds.Phone.NUMBER,
@@ -185,13 +168,13 @@ fun Context.getName(phoneNumber: String): String {
     )?.use { cursor ->
         while (cursor.moveToNext()) {
             val number =
-                cursor.getString(cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER))
+                cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER))
             val normalizedCurrent = normalizePhoneNumber(number)
             if (normalizedIncoming.contains(normalizedCurrent) || normalizedCurrent.contains(
                     normalizedIncoming
                 )
             ) {
-                return cursor.getString(cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME))
+                return cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME))
             }
         }
     }
@@ -202,3 +185,12 @@ fun normalizePhoneNumber(phoneNumber: String) =
     PhoneNumberUtils.normalizeNumber(phoneNumber).removeBlanks()
 
 fun String.removeBlanks() = replace(" ", "")
+
+private const val SEQUENCE_NUMBER = 5
+
+fun orderOf(userData: ByteArray?, fallback: Long) =
+    if (userData != null && userData.size > SEQUENCE_NUMBER) {
+        userData[SEQUENCE_NUMBER].toLong()
+    } else {
+        fallback
+    }
