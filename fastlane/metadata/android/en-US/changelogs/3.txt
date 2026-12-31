@@ -1,0 +1,7 @@
+- First release for Obtainium
+- Settings screen for mail server configuration
+- Button to send a test mail
+- Long messages arrive as one mail
+- Answered calls are no longer reported as missed
+- If a mail cannot be sent, the app tries again later
+- Smaller download size
