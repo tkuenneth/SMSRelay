@@ -2,7 +2,9 @@
 
 The purpose of this small app is to forward notifications about missed calls, as well as incoming SMS/MMS messages via email.
 
-SMS Relay runs on Android 15 and newer.
+SMS Relay runs on Android 15 and newer. It is not on Google Play, but you can [install the APK from this repository](https://github.com/tkuenneth/SMSRelay/releases/latest/download/app-release.apk) or [get it on Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22de.thomaskuenneth.smsrelay%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Ftkuenneth%2FSMSRelay%22%2C%22author%22%3A%22tkuenneth%22%2C%22name%22%3A%22SMS%20Relay%22%7D).
+
+<a href='https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22de.thomaskuenneth.smsrelay%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Ftkuenneth%2FSMSRelay%22%2C%22author%22%3A%22tkuenneth%22%2C%22name%22%3A%22SMS%20Relay%22%7D'><img height="80" alt='Get it on Obtainium' src='artwork/badge_obtainium.png'/></a>
 
 ### Setting up the mail server
 
